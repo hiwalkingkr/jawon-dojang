@@ -1,4 +1,4 @@
-import {loadData,pickPlay,bankInfo,shuffle,audOf,AUD} from './questions.js';
+import {loadData,pickPlay,bankInfo,shuffle,audOf,AUD,ansLabel} from './questions.js';
 import * as G from './game.js';
 import {load,save,saveChecked,diffStored,extAdd,histAdd,wrongState,wrongList,wrongPut,migrateWrong} from './storage.js';
 import {CFG} from './config.js';
@@ -50,7 +50,7 @@ const failhome=()=>{if(cur!=='n'||performance.now()<lockUntil)return;stopTimers(
 // ===== 진행 중 게임 저장값 판정: ok(정상) / legacy(구버전: 타이머 필드가 전혀 없음) / corrupt(손상) =====
 const PH=['ask','paused','explained'],TF=['remainMs','limitMs','savedAt','seq'],isNum=n=>typeof n==='number'&&Number.isFinite(n);
 const judgeRun=r=>{if(!r||typeof r!=='object'||Array.isArray(r))return{k:'corrupt'};const has=k=>Object.prototype.hasOwnProperty.call(r,k);
-  const st=Array.isArray(r.list)&&r.list.length>0&&r.list.every(q=>q&&typeof q==='object'&&Array.isArray(q.choices)&&Number.isInteger(q.answer)&&q.answer>=0&&q.answer<q.choices.length&&Number.isInteger(q.level))
+  const st=Array.isArray(r.list)&&r.list.length>0&&r.list.every(q=>q&&typeof q==='object'&&Array.isArray(q.choices)&&(q.answerFormat==='multi'?(Array.isArray(q.answers)&&q.answers.length>=2&&q.answers.length<q.choices.length&&q.answers.every(x=>Number.isInteger(x)&&x>=0&&x<q.choices.length)):(Number.isInteger(q.answer)&&q.answer>=0&&q.answer<q.choices.length))&&Number.isInteger(q.level))
     &&Number.isInteger(r.i)&&r.i>=0&&r.i<r.list.length&&PH.includes(r.phase)&&Number.isInteger(r.level)&&r.level>=0&&r.level<=4
     &&isNum(r.hearts)&&r.hearts>=0&&r.hearts<=CFG.hearts&&isNum(r.score)&&isNum(r.streak)&&isNum(r.best)&&isNum(r.correct)&&Array.isArray(r.wrong);
   if(!st)return{k:'corrupt'};
@@ -66,8 +66,12 @@ const migrateIfNeeded=()=>{if(wrongState(S).code!=='S0'||!AUD.includes(S.age))re
 const home=()=>{stopTimers();cur='m';$.innerHTML=`<section class="c"><div class="big">♻️</div><h1>우리동네 자원순환 도장깨기</h1><h2>알고 버리면 쓰레기가 아니라 자원입니다.</h2><p>우리 집에서 매일 나오는 물건들,<br>제대로 버리고 있을까요?</p>${S.age?`<button class="pri" data-a="levels">▶ 게임 시작 (${A()[0]} ${A()[1]})</button>`:''}<p><b>♻️ 나에게 맞는 게임으로 시작하기</b></p>${Object.entries(AGE).map(([k,v])=>`<button data-a="age" data-v="${k}">${v[0]} ${v[1]}</button>`).join('')}<small>환경부 생활폐기물 분리배출 누리집 기준</small>${CFG.allowUnverified?'<div class="dev">⚠ 테스트 모드: 검증 전 문제 포함</div>':''}${CREDIT}</section>`};
 const levels=()=>{stopTimers();cur='m';$.innerHTML=`<section class="c">${stamps()}${S.run&&!S.run.over?'<button class="pri" data-a="resume">♻️ 이어서 하기</button>':''}${N.map((n,i)=>{const l=i+1,open=l===1||S.stamps[i-1],c=cnt(l);return`<button class="card" data-a="play" data-l="${l}" ${open&&c?'':'disabled'}>${n[0]} ${n[1]} · ${n[2]}<small>${!open?'🔒 잠김':c?`문제 ${c}개 · 문제은행 ${bankInfo(D,S.age,S).byLevel[l]}개`:'검증된 문제 준비 중'}</small></button>`}).join('')}${bankLine()}<button data-a="notes">📒 나의 오답노트 (${wrongList(S,S.age).length})</button><button data-a="home">⚙ 대상 변경 (${A()[1]})</button>${S.stamps.every(Boolean)?'<button data-a="final">🏆 마스터 화면</button>':''}</section>`};
 const play=(l,list,mode)=>{list=list||pickPlay(D,S.age,l,S);if(!list.length)return levels();g=G.start(list,l,mode);if(mode==='retry')g.ids=list.map(q=>q.id);quiz()};
+const choiceHtml=(q,s)=>{ // 답안 형식별 선택지: 4·3·2지선다(기존 방식) · OX · 복수 선택(체크 후 제출)
+  if(q.answerFormat==='multi'){const sel=g.sel||[];return `<p class="mhint">정답이 여러 개일 수 있어요. 해당하는 것을 모두 고른 뒤 제출하세요.</p>`+q.choices.map((c,i)=>`<button class="ch mc${sel.includes(i)?' sel':''}" data-a="tog" data-i="${i}" data-s="${s}" aria-pressed="${sel.includes(i)}"><span class="ck">${sel.includes(i)?'☑':'☐'}</span> ${esc(c)}</button>`).join('')+`<button class="pri" id="msub" data-a="submit" data-s="${s}"${sel.length?'':' disabled'}>제출하기</button>`}
+  if(q.answerFormat==='ox')return `<div class="oxrow">`+q.choices.map((c,i)=>`<button class="ch ox ox${c}" data-a="pick" data-i="${i}" data-s="${s}">${c==='O'?'⭕':'❌'} ${esc(c)}</button>`).join('')+`</div>`;
+  return q.choices.map((c,i)=>`<button class="ch" data-a="pick" data-i="${i}" data-s="${s}">${'①②③④'[i]} ${c}</button>`).join('')};
 const renderQ=()=>{const q=g.list[g.i],n=lab(g);bump();cur='q';const s=g.seq,sec=Math.ceil(g.remainMs/1000);
-  $.innerHTML=`<section><div class="top"><span>${n[0]} ${n[1]}</span><span>문제 ${g.i+1} / ${g.list.length}</span></div><div class="top"><span>${'❤️'.repeat(g.hearts)+'🖤'.repeat(CFG.hearts-g.hearts)}</span><span>${g.score}점</span><span>⏱️ <b id="tm">${sec}</b>초</span></div><div class="bar"><i id="bar" style="width:${Math.max(0,g.remainMs/g.limitMs*100)}%"></i></div>${q.isBoss&&!g.retry?'<p class="boss">👑 마지막 도전입니다!</p>':''}<div class="ico">${ICON[q.itemId]||'♻️'}</div><h3>${ask(q)}</h3>${q.choices.map((c,i)=>`<button class="ch" data-a="pick" data-i="${i}" data-s="${s}">${'①②③④'[i]} ${c}</button>`).join('')}<div class="row"><button class="hint" data-a="hint" data-s="${s}">💡 힌트</button><button class="pz" data-a="pause" data-s="${s}">⏸️</button></div><p id="hint">${g.hint?char('💡 '+(q.hint||'힌트가 없어요.')):''}</p></section>`};
+  $.innerHTML=`<section><div class="top"><span>${n[0]} ${n[1]}</span><span>문제 ${g.i+1} / ${g.list.length}</span></div><div class="top"><span>${'❤️'.repeat(g.hearts)+'🖤'.repeat(CFG.hearts-g.hearts)}</span><span>${g.score}점</span><span>⏱️ <b id="tm">${sec}</b>초</span></div><div class="bar"><i id="bar" style="width:${Math.max(0,g.remainMs/g.limitMs*100)}%"></i></div>${q.isBoss&&!g.retry?'<p class="boss">👑 마지막 도전입니다!</p>':''}<div class="ico">${ICON[q.itemId]||'♻️'}</div><h3>${ask(q)}</h3>${q.srcId&&q.sourceLabel?`<p class="srcq">출처: ${esc(q.sourceLabel)}</p>`:''}${choiceHtml(q,s)}<div class="row"><button class="hint" data-a="hint" data-s="${s}">💡 힌트</button><button class="pz" data-a="pause" data-s="${s}">⏸️</button></div><p id="hint">${g.hint?char('💡 '+(q.hint||'힌트가 없어요.')):''}</p></section>`};
 const startTimer=()=>{stopTimers();const s=g.seq;T.t0=performance.now();T.rem0=g.remainMs;T.run=true;
   T.tt=setTimeout(()=>{if(g&&g.seq===s&&g.phase==='ask'&&T.run)pick(-1)},Math.max(0,T.rem0)); // 만료는 남은 시간에 맞춘 타이머로 판정
   T.t=setInterval(()=>tick(s),CFG.saveIntervalMs)};
@@ -85,9 +89,9 @@ const pauseView=()=>{bump();cur='p';const s=g.seq;$.innerHTML=`<section class="c
 const pause=()=>{if(!g||g.over||g.phase!=='ask'||!T.run)return;const r=remainNow();if(r<=0){pick(-1);return}
   stopTimers();g.remainMs=clampMs(r);g.phase='paused';g.savedAt=Date.now();pauseView();persist(false)};   // 일시정지 때 실제 남은 시간을 저장
 const explain=()=>{const {ok,i,q}=lastEx,it=D.byId[q.itemId]||{},e=q.educationalMessage;bump();cur='x';
-  $.innerHTML=`<section class="c"><h2>${ok?'🎉 정답!':i<0?'⏰ 시간이 지났어요':'❌ 아쉽습니다.'}</h2>${ok?'':`<p>정답: <b>${q.choices[q.answer]}</b></p>`}${char(ok?'😊 정답이에요!':'🤔 조금 헷갈렸네요.')}<h4>왜 그럴까요?</h4><p>${q.explanation}</p>${e?`<p class="edu">🌱 자원순환 한마디<br><small>(환경부 공식 배출방법이 아닌 교육 메시지)</small><br>${e}</p>`:''}<p class="note">※ 지역별 폐기물 배출 기준 및 수거 방법은 지자체에 따라 다를 수 있습니다. 실제 배출 시에는 거주 지역의 안내를 함께 확인하세요.</p><small>출처: ${q.sourceLabel?esc(q.sourceLabel):it.source?.name||'생활폐기물 분리배출 누리집'}${q.verification.questionVerified?'':' · ⚠ 검증 전 문제'}</small><button class="pri" data-a="next" data-s="${g.seq}">다음</button></section>`};
+  $.innerHTML=`<section class="c"><h2>${ok?'🎉 정답!':i<0?'⏰ 시간이 지났어요':'❌ 아쉽습니다.'}</h2>${ok?'':`<p>정답: <b>${ansLabel(q)}</b></p>`}${char(ok?'😊 정답이에요!':'🤔 조금 헷갈렸네요.')}<h4>왜 그럴까요?</h4><p>${q.explanation}</p>${e?`<p class="edu">🌱 자원순환 한마디<br><small>(환경부 공식 배출방법이 아닌 교육 메시지)</small><br>${e}</p>`:''}<p class="note">※ 지역별 폐기물 배출 기준 및 수거 방법은 지자체에 따라 다를 수 있습니다. 실제 배출 시에는 거주 지역의 안내를 함께 확인하세요.</p><small>출처: ${q.sourceLabel?esc(q.sourceLabel):it.source?.name||'생활폐기물 분리배출 누리집'}${q.verification.questionVerified?'':' · ⚠ 검증 전 문제'}</small><button class="pri" data-a="next" data-s="${g.seq}">다음</button></section>`};
 const pick=i0=>{if(!g||g.over||g.phase!=='ask')return;
-  const i=i0>=0&&T.run&&remainNow()<=0?-1:i0;                    // 입력 시점에 남은 시간이 0 이하이면 시간 초과로 처리
+  const i=Array.isArray(i0)?(T.run&&remainNow()<=0?-1:i0):(i0>=0&&T.run&&remainNow()<=0?-1:i0);                    // 입력 시점에 남은 시간이 0 이하이면 시간 초과로 처리
   stopTimers();g.phase='explained';                              // 'ask'→'explained' 전환을 먼저 한 호출만 채점한다(중복 입력·중복 타이머 방지)
   const q=g.list[g.i],ok=G.answer(g,i),aud=q.audience&&q.audience!=='all'?q.audience:audOf(S.age);
   if(!wrongPut(S,aud,q.id,ok?null:g.wrong.at(-1)))console.warn('[오답 기록 차단] 대상별 오답 상태:',wrongState(S).code); // 정답이면 해당 대상·해당 문항 기록만 제거, 오답이면 교체 후 끝에 추가(상태가 허용할 때만)
@@ -114,6 +118,10 @@ const resumePrompt=()=>{cur='m';const r=S.run;$.innerHTML=`<section class="c"><h
 const act={home,levels,notes,final,share,failgo,failhome,
   age:b=>{S.age=b.dataset.v;migrateIfNeeded();commit(false);levels()},
   play:b=>play(+b.dataset.l),pick:b=>pick(+b.dataset.i),
+  tog:b=>{if(!g||g.over||g.phase!=='ask'||cur!=='q')return;const k=+b.dataset.i;g.sel=g.sel||[];const at=g.sel.indexOf(k);at>=0?g.sel.splice(at,1):g.sel.push(k);
+    const on=g.sel.includes(k);b.classList.toggle('sel',on);b.setAttribute('aria-pressed',String(on));const ck=b.querySelector('.ck');if(ck)ck.textContent=on?'☑':'☐';
+    const sub=document.getElementById('msub');if(sub)sub.disabled=!g.sel.length}, // 선택은 화면을 다시 그리지 않고 해당 버튼만 갱신(타이머·입력 보호 유지)
+  submit:()=>{if(!g||g.over||g.phase!=='ask'||cur!=='q'||!g.sel||!g.sel.length)return;pick([...g.sel])},
   next:()=>{if(!g||g.over||g.phase!=='explained')return;G.next(g);g.over?result():quiz()},
   hint:()=>{if(!g||g.phase!=='ask'||!T.run)return;g.hint=true;document.getElementById('hint').innerHTML=char('💡 '+(g.list[g.i].hint||'힌트가 없어요.'))},
   pause,cont:()=>{if(g&&g.phase==='paused')quiz(true)},

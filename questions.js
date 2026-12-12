@@ -47,8 +47,32 @@ export function checkQuestion(q,origin='base',seen=new Set()){
   if(series==='core'&&q.isBoss!==undefined&&typeof q.isBoss!=='boolean')e.push('isBoss는 true/false여야 함');
   if(!isStr(q.question))e.push('question이 비어 있음');
   if(!isStr(q.explanation))e.push('explanation이 비어 있음');
-  if(!Array.isArray(q.choices)||q.choices.length!==4||!q.choices.every(isStr)||new Set(q.choices).size!==4)e.push('choices는 서로 다른 문자열 4개여야 함');
-  if(!(Number.isInteger(q.answer)&&q.answer>=0&&q.answer<=3))e.push(`answer는 0~3 정수여야 함: ${q.answer}`);
+  // 답안 형식: answerFormat이 없으면 기존 4지선다 규칙(보기 4개, answer 0~3)을 그대로 적용한다.
+  // choice=2~4지선다(단일 정답), ox=보기 ["O","X"], multi=복수 선택(answers 배열, 보기 4~5개)
+  const fmt=q.answerFormat===undefined?'legacy':q.answerFormat;
+  if(!['legacy','choice','ox','multi'].includes(fmt))e.push(`answerFormat은 choice/ox/multi 중 하나여야 함: ${q.answerFormat}`);
+  else if(series==='core'&&fmt!=='legacy')e.push('core 문항은 4지선다(answerFormat 없음)여야 함');
+  else if(fmt==='legacy'){
+    if(!Array.isArray(q.choices)||q.choices.length!==4||!q.choices.every(isStr)||new Set(q.choices).size!==4)e.push('choices는 서로 다른 문자열 4개여야 함');
+    if(!(Number.isInteger(q.answer)&&q.answer>=0&&q.answer<=3))e.push(`answer는 0~3 정수여야 함: ${q.answer}`);
+  }else{
+    const ch=q.choices;
+    if(!Array.isArray(ch)||!ch.every(isStr)||new Set(ch).size!==ch.length)e.push('choices는 서로 다른 문자열이어야 함');
+    else if(fmt==='choice'){
+      if(ch.length<2||ch.length>4)e.push(`choice의 선택지는 2~4개여야 함: ${ch.length}`);
+      if(!(Number.isInteger(q.answer)&&q.answer>=0&&q.answer<ch.length))e.push(`answer는 0~${ch.length-1} 정수여야 함: ${q.answer}`);
+      if(q.answers!==undefined)e.push('choice에는 answers가 없어야 함');
+    }else if(fmt==='ox'){
+      if(ch.length!==2||ch[0]!=='O'||ch[1]!=='X')e.push('ox의 choices는 ["O","X"]여야 함');
+      if(!(q.answer===0||q.answer===1))e.push(`ox의 answer는 0 또는 1이어야 함: ${q.answer}`);
+      if(q.answers!==undefined)e.push('ox에는 answers가 없어야 함');
+    }else{
+      const a=q.answers;
+      if(ch.length<4||ch.length>5)e.push(`multi의 선택지는 4~5개여야 함: ${ch.length}`);
+      if(!Array.isArray(a)||a.length<2||a.length>=ch.length||!a.every(x=>Number.isInteger(x)&&x>=0&&x<ch.length)||new Set(a).size!==a.length)e.push('multi의 answers는 서로 다른 정답 인덱스 2개 이상(선택지 수 미만)이어야 함');
+      if(q.answer!==undefined)e.push('multi에는 answer가 없어야 함');
+    }
+  }
   const v=q.verification;
   if(!v||typeof v!=='object'||typeof v.questionVerified!=='boolean')e.push('verification.questionVerified(true/false)가 없음');
   else if(v.questionVerified===true&&!/^\d{4}-\d{2}-\d{2}$/.test(String(v.verifiedDate)))e.push('검증 완료 문항에 verifiedDate(YYYY-MM-DD)가 없음');
@@ -65,7 +89,7 @@ export function auditDuplicates(list,{simQ=0.8,simA=0.5}={}){
   //  - 같은 문제은행 안에서만: 질문·보기·정답이 모두 같으면 'same-question', 같은 품목이고 같은 유형·같은 정답이면 'same-item-same-purpose',
   //    같은 품목이고 질문이 비슷하면서 정답이 같으면 'near-question', 같은 품목(또는 품목 정보 없음)이고 보기 세트가 같으면 'same-choices'.
   //  - 같은 품목·같은 정답이지만 유형(교육 목적)이 다르면 오류가 아니라 'review'(사람이 확인) 로 둔다.
-  const out=[],ans=x=>norm(x.choices[x.answer]);
+  const out=[],ans=x=>norm(ansKey(x));
   for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
     const a=list[i],b=list[j];
     if(a.audience!==b.audience&&a.audience!=='all'&&b.audience!=='all')continue;
@@ -103,9 +127,16 @@ export function pickLevel(qs,level){
   const n=CFG.draw?.[level]??CFG.perLevel,rest=shuffle(pool.filter(q=>q!==boss)).slice(0,n-(boss?1:0));
   return boss?[...rest,boss]:rest;
 }
+// ---- 답안 형식 도우미(복수 선택 대응) ----
+export const isMulti=q=>q.answerFormat==='multi';
+export const ansKey=q=>isMulti(q)?q.answers.map(i=>q.choices[i]).sort().join('|'):q.choices[q.answer];
+export const ansLabel=q=>isMulti(q)?q.answers.map(i=>q.choices[i]).join(' · '):q.choices[q.answer];
 export function shuffleChoices(q){
-  const idx=shuffle(q.choices.map((_,i)=>i));
-  return {...q,choices:idx.map(i=>q.choices[i]),answer:idx.indexOf(q.answer)};
+  if(q.answerFormat==='ox')return {...q}; // OX는 O·X 순서를 고정한다
+  const idx=shuffle(q.choices.map((_,i)=>i)),out={...q,choices:idx.map(i=>q.choices[i])};
+  if(isMulti(q))out.answers=idx.map((o,n)=>q.answers.includes(o)?n:-1).filter(n=>n>=0); // 복수 정답 인덱스를 함께 옮긴다
+  else out.answer=idx.indexOf(q.answer);
+  return out;
 }
 // ===== 새로운 문제 도전(ext) 출제 =====
 // 대상 키가 없거나 올바르지 않으면 앱의 대상 표시와 같이 adult로 본다
@@ -149,7 +180,7 @@ export function pickPlay(D,age,level,S,{n}={}){
   const byLeast=a=>shuffle(a).sort((x,y)=>seenOf(x)-seenOf(y));
   const boss=byLeast(pool.filter(q=>q.isBoss))[0],normal=pool.filter(q=>!q.isBoss),need=N-(boss?1:0);
   const tiers=[...new Set(normal.map(seenOf))].sort((x,y)=>x-y);
-  const out=[],targets=new Set(),touched=new Set(),stems=new Set(),ans={},ansText=x=>norm(x.choices[x.answer]);
+  const out=[],targets=new Set(),touched=new Set(),stems=new Set(),ans={},ansText=x=>norm(ansKey(x));
   const tid=x=>String(x.itemId||'');
   for(const tv of tiers){
     const grp=shuffle(normal.filter(x=>seenOf(x)===tv));
